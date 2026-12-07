@@ -7,7 +7,6 @@ Model = require './model'
 createDb = require './db'
 
 rest = require './rest'
-sockjs = require './sockjs'
 websocket = require './websocket'
 
 createModel = (options) ->
@@ -42,13 +41,10 @@ attach = (server, options, model = createModel(options)) ->
   # done properly.
   server.use rest(createAgent, options.rest or {}) if options.rest != null
 
+  # Callers listen on the server this returns. The websocket frontend needs
+  # an http server too, because an express app doesn't emit upgrade requests.
   if !(server instanceof http.Server)
     server = http.createServer server
-
-  # this is required by sockjs since it only works with http server, not with
-  # `connect` server
-  # SockJS frontend is disabled by default
-  sockjs.attach(server, createAgent, options.sockjs or {}) if options.sockjs?
 
   # WebSocket frontend is disabled by default
   websocket.attach(server, createAgent, options.websocket or {}) if options.websocket?
