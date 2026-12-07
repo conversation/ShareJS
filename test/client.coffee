@@ -19,7 +19,6 @@ genTests = (client) -> testCase
 
     options =
       websocket: {}
-      sockjs: null
       rest: null
       browserChannel: null
       db: {type: 'none'}
