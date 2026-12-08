@@ -17,6 +17,13 @@ task 'test', 'Run all tests', (options) ->
   console.log 'Running tests... (is your webclient up-to-date and nodeunit installed?)'
 
   shell.config.silent = true unless options['verbose']
+
+  # Nodeunit loads `tap` for its tap reporter, even when it runs another
+  # reporter. Recent versions of `tap` fail the process once their timeout
+  # passes, even while nodeunit is still running tests. A timeout of 0
+  # turns that off.
+  process.env.TAP_TIMEOUT = '0'
+
   shell.exec 'nodeunit tests.coffee', (status, stdout, stderr) ->
     if status == 0
       console.log 'All tests succeeded!'
