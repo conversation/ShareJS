@@ -71,7 +71,6 @@ module.exports = testCase
 
     options =
       websocket: {}
-      sockjs: null
       browserchannel: null
       rest: null
       socketio: null
