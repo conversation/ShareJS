@@ -366,6 +366,54 @@ module.exports = testCase
           test.expect 3
           test.done()
 
+    'a refresh keeps the document open and orders operations around the new token': (test) ->
+      @socket.send {doc:@name, open:true, create:true, type:'simple'}
+      @expect {doc:@name, open:true, create:true, v:0}, =>
+        tokens = []
+        @auth = (agent, action) ->
+          tokens.push [action.type, agent.authentication]
+          setImmediate -> action.accept()
+
+        @socket.send {v:0, op:{position:0, text:'A'}}
+        @socket.send {v:1, op:{position:1, text:'B'}}
+        @socket.send {auth:'Rei'}
+        @socket.send {v:2, op:{position:2, text:'C'}}
+        @socket.send {open:false}
+
+        @expect [{v:0}, {v:1}, {auth:@id}, {v:2}, {open:false}], ->
+          test.deepEqual tokens, [['update', null], ['update', null], ['connect', 'Rei'], ['read', 'Rei'], ['update', 'Rei']]
+          test.done()
+
+    'a refresh needs permission to keep reading every open document': (test) ->
+      @socket.send {doc:@name, open:true, create:true, type:'simple'}
+      @expect {doc:@name, open:true, create:true, v:0}, =>
+        @auth = (agent, action) =>
+          return action.accept() unless action.name is 'open'
+          @model.applyOp @name, {op:{position:0, text:'A'}, v:0}, ->
+            action.reject()
+
+        @socket.onmessage = (msg) =>
+          test.deepEqual msg, {auth:null, error:'forbidden'}
+          @socket.close() if msg.auth
+        @socket.onclose = ->
+          test.expect 1
+          test.done()
+        @socket.send {auth:'Asuka'}
+
+    'a rejected refresh closes the session without processing later messages': (test) ->
+      @auth = (agent, action) ->
+        test.strictEqual action.type, 'connect'
+        setImmediate -> action.reject()
+
+      @socket.onmessage = (msg) ->
+        test.deepEqual msg, {auth:null, error:'forbidden'}
+      @socket.onclose = ->
+        test.expect 2
+        test.done()
+
+      @socket.send {auth:'Asuka'}
+      @socket.send {doc:@name, open:true}
+
     'Cannot connect if auth rejects you': (test) ->
       @auth = (agent, action) ->
         test.strictEqual action.type, 'connect'
