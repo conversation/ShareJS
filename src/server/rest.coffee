@@ -125,7 +125,7 @@ matchVersion = (urlString) ->
 auth = (req, res, createClient, cb) ->
   data =
     headers: req.headers
-    remoteAddress: req.connection.remoteAddress
+    remoteAddress: req.socket.remoteAddress
 
   createClient data, (error, client) ->
     if client
