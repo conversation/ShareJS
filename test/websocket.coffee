@@ -384,6 +384,54 @@ module.exports = testCase
           test.deepEqual tokens, [['update', null], ['update', null], ['connect', 'Rei'], ['read', 'Rei'], ['update', 'Rei']]
           test.done()
 
+    'a refresh delivers updates received during the read check after the reply': (test) ->
+      @socket.send {doc:@name, open:true, create:true, type:'simple'}
+      @expect {doc:@name, open:true, create:true, v:0}, =>
+        op = {position:0, text:'A'}
+        @auth = (agent, action) =>
+          return action.accept() unless action.name is 'open'
+          @model.applyOp @name, {op:op, v:0}, (error) ->
+            test.ifError error
+            setImmediate -> action.accept()
+
+        messages = []
+        @socket.onmessage = (msg) =>
+          delete msg.meta
+          messages.push msg
+          return unless msg.open is false
+          test.deepEqual messages, [{auth:@id}, {v:0, op:op}, {open:false}]
+          test.done()
+        @socket.send {auth:'Rei'}
+        @socket.send {open:false}
+
+    'a second token during the handshake refreshes the same session': (test) ->
+      first = null
+      @auth = (agent, action) ->
+        if agent.authentication is 'Rei'
+          first = action
+        else
+          action.accept()
+
+      new WSSocket "ws://localhost:#{@server.address().port}/websocket", (socket) ->
+        started = false
+        id = null
+        socket.onmessage = (msg) ->
+          if msg.heartbeat
+            started = true
+            return first.accept()
+          test.ok started, 'The server replied before the first check finished'
+          if started and not id
+            test.ok msg.auth
+            return id = msg.auth
+          test.strictEqual msg.auth, id
+          socket.onmessage = ->
+          socket.close()
+          test.done()
+
+        socket.send {auth:'Rei'}
+        socket.send {auth:'Asuka'}
+        socket.send 'heartbeat'
+
     'a refresh needs permission to keep reading every open document': (test) ->
       @socket.send {doc:@name, open:true, create:true, type:'simple'}
       @expect {doc:@name, open:true, create:true, v:0}, =>
@@ -392,9 +440,8 @@ module.exports = testCase
           @model.applyOp @name, {op:{position:0, text:'A'}, v:0}, ->
             action.reject()
 
-        @socket.onmessage = (msg) =>
+        @socket.onmessage = (msg) ->
           test.deepEqual msg, {auth:null, error:'forbidden'}
-          @socket.close() if msg.auth
         @socket.onclose = ->
           test.expect 1
           test.done()
@@ -508,6 +555,20 @@ module.exports = testCase
         expectData socket, {auth:null, error:'forbidden'}, ->
           socket.onclose = ->
             test.done()
+
+  'a stalled check closes both new and refreshing connections': (test) ->
+    @auth = (agent, action) -> return
+    remaining = 2
+    check = (socket) ->
+      replies = []
+      socket.onmessage = (msg) -> replies.push msg.auth
+      socket.onclose = ->
+        test.deepEqual replies, [null]
+        test.done() unless --remaining
+      socket.send {auth:'Rei'}
+
+    check @socket
+    new WSSocket "ws://localhost:#{@server.address().port}/websocket", check
 
   'Socket timeout if no auth message is sent': (test) ->
     new WSSocket "ws://localhost:#{@server.address().port}/websocket", (socket) ->

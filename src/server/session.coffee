@@ -26,7 +26,7 @@ hat = require 'hat'
 
 syncQueue = require './syncqueue'
 
-# Time (in ms) that the server will wait for an auth message from the client before closing the connection
+# Bound both the wait for credentials and the checks that pause delivery.
 AUTH_TIMEOUT = 10000
 
 # session should implement the following interface:
@@ -69,6 +69,7 @@ exports.handler = (session, createAgent) ->
 
     authenticate = (token, next) ->
       return unless docState and session.ready()
+      startAuthTimeout()
       held = []
       agent.authentication = token
       documents = (name for own name, state of docState when state.listener)
@@ -79,6 +80,7 @@ exports.handler = (session, createAgent) ->
           return agent.doAuth {docName:documents.pop()}, 'open', failAuthentication, ->
             process.nextTick checkNext
 
+        clearTimeout timeout
         session.send auth:agent.sessionId
         session.send msg for msg in held
         held = null
@@ -354,25 +356,31 @@ exports.handler = (session, createAgent) ->
 
     # Authentication process has failed, send error and stop session
     failAuthentication = (error) ->
+      clearTimeout timeout
+      return unless session.ready()
       session.send
         auth: null
         error: error
       
       session.stop()
 
-    # Wait for client to send an auth message, but don't wait forever
-    timeout = setTimeout () ->
-      failAuthentication('Timeout waiting for client auth message')
-    , AUTH_TIMEOUT
+    timeout = null
+    startAuthTimeout = (error = 'Authentication timed out') ->
+      clearTimeout timeout
+      timeout = setTimeout (-> failAuthentication error), AUTH_TIMEOUT
+
+    startAuthTimeout 'Timeout waiting for client auth message'
 
     # We don't process any messages from the agent until they've authorized. Instead,
     # they are stored in this buffer.
     buffer = []
     session.on 'message', bufferMsg = (msg) ->
       if typeof msg.auth != 'undefined' and 'authentication' not of data
-        clearTimeout timeout
+        startAuthTimeout()
         data.authentication = msg.auth
         createAgent data, (error, agent_) ->
+          return unless session.ready()
+          clearTimeout timeout
           if error
             # The client is not authorized, so they shouldn't try and reconnect.
             failAuthentication(error)
@@ -388,6 +396,7 @@ exports.handler = (session, createAgent) ->
         buffer.push msg
 
     session.on 'close', ->
+      clearTimeout timeout
       return unless agent
       #console.log "Client #{agent.sessionId} disconnected"
       for docName, {listener} of docState
