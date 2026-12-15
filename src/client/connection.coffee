@@ -13,11 +13,8 @@
 
 if WEB?
   types = exports.types
-  {SockJS, WebSocket} = window
-  if SockJS
-    socketImpl = 'sockjs'
-  else
-    socketImpl = 'websocket'
+  WebSocket = window.WebSocket
+  socketImpl = 'websocket'
 else
   types = require '../types'
   Doc = require('./doc').Doc
@@ -40,12 +37,10 @@ class Connection
 
     if host.match /^wss?:/ then socketImpl = 'websocket'
 
-    @socket = switch socketImpl
-      when 'sockjs' then new ReconnectingWebSocket(host, SockJS)
-      else new ReconnectingWebSocket(host)
+    @socket = new ReconnectingWebSocket(host)
 
     @socket.onmessage = (msg) =>
-      msg = JSON.parse(msg.data) if socketImpl in ['sockjs', 'websocket']
+      msg = JSON.parse(msg.data) if socketImpl == 'websocket'
       if msg.auth is null
         # Auth failed.
         @lastError = msg.error # 'forbidden'
@@ -117,7 +112,7 @@ class Connection
         @lastSentDoc = docName
 
     #console.warn 'c->s', data
-    data = JSON.stringify(data) if socketImpl in ['sockjs', 'websocket']
+    data = JSON.stringify(data) if socketImpl == 'websocket'
     @socket.send data
 
   disconnect: ->
