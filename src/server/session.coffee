@@ -26,7 +26,7 @@ hat = require 'hat'
 
 syncQueue = require './syncqueue'
 
-# Time (in ms) that the server will wait for an auth message from the client before closing the connection
+# Bound both the wait for credentials and the checks that pause delivery.
 AUTH_TIMEOUT = 10000
 
 # session should implement the following interface:
@@ -61,7 +61,45 @@ exports.handler = (session, createAgent) ->
       else
         session.close()
 
-    # We'll only handle one message from each client at a time.
+    # Documents have separate queues, but share the agent. Finish earlier
+    # work on every document before changing its credentials.
+    pending = 0
+    refresh = null
+    held = null
+
+    authenticate = (token, next) ->
+      return unless docState and session.ready()
+      startAuthTimeout()
+      held = []
+      agent.authentication = token
+      documents = (name for own name, state of docState when state.listener)
+
+      checkNext = ->
+        return unless docState and session.ready()
+        if documents.length
+          return agent.doAuth {docName:documents.pop()}, 'open', failAuthentication, ->
+            process.nextTick checkNext
+
+        clearTimeout timeout
+        session.send auth:agent.sessionId
+        session.send msg for msg in held
+        held = null
+        process.nextTick next
+
+      agent.doAuth null, 'connect', failAuthentication, checkNext
+
+    dispatch = syncQueue (msg, next) ->
+      return unless docState and session.ready()
+      if typeof msg.auth == 'undefined'
+        handleMessage msg
+        return process.nextTick next
+
+      refresh = ->
+        refresh = null
+        authenticate msg.auth, next
+
+      refresh() unless pending
+
     handleMessage = (query) ->
 
       error = null
@@ -116,7 +154,10 @@ exports.handler = (session, createAgent) ->
           callback()
 
       # ... And add the message to the queue.
-      docState[query.doc].queue query
+      pending++
+      docState[query.doc].queue query, ->
+        pending--
+        refresh?() unless pending
 
 
     # # Some utility methods for message handlers
@@ -132,7 +173,9 @@ exports.handler = (session, createAgent) ->
       
       # Its invalid to send a message to a closed session. We'll silently drop messages if the
       # session has closed.
-      if session.ready()
+      if held
+        held.push response
+      else if session.ready()
         session.send response
 
     # Open the given document name, at the requested version.
@@ -313,25 +356,31 @@ exports.handler = (session, createAgent) ->
 
     # Authentication process has failed, send error and stop session
     failAuthentication = (error) ->
+      clearTimeout timeout
+      return unless session.ready()
       session.send
         auth: null
         error: error
       
       session.stop()
 
-    # Wait for client to send an auth message, but don't wait forever
-    timeout = setTimeout () ->
-      failAuthentication('Timeout waiting for client auth message')
-    , AUTH_TIMEOUT
+    timeout = null
+    startAuthTimeout = (error = 'Authentication timed out') ->
+      clearTimeout timeout
+      timeout = setTimeout (-> failAuthentication error), AUTH_TIMEOUT
+
+    startAuthTimeout 'Timeout waiting for client auth message'
 
     # We don't process any messages from the agent until they've authorized. Instead,
     # they are stored in this buffer.
     buffer = []
     session.on 'message', bufferMsg = (msg) ->
-      if typeof msg.auth != 'undefined'
-        clearTimeout timeout
+      if typeof msg.auth != 'undefined' and 'authentication' not of data
+        startAuthTimeout()
         data.authentication = msg.auth
         createAgent data, (error, agent_) ->
+          return unless session.ready()
+          clearTimeout timeout
           if error
             # The client is not authorized, so they shouldn't try and reconnect.
             failAuthentication(error)
@@ -339,16 +388,15 @@ exports.handler = (session, createAgent) ->
             agent = agent_
             session.send auth:agent.sessionId
 
-          # Ok. Now we can handle all the messages in the buffer. They'll go straight to
-          # handleMessage from now on.
             session.removeListener 'message', bufferMsg
-            handleMessage msg for msg in buffer
+            dispatch msg for msg in buffer
             buffer = null
-            session.on 'message', handleMessage
+            session.on 'message', dispatch
       else
         buffer.push msg
 
     session.on 'close', ->
+      clearTimeout timeout
       return unless agent
       #console.log "Client #{agent.sessionId} disconnected"
       for docName, {listener} of docState
