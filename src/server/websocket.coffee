@@ -29,8 +29,7 @@ wrapSession = (conn, req) ->
       wrapper.emit 'message', msg
 
   wrapper.headers = req.headers
-  # TODO - I don't think this is the right way to get the address
-  wrapper.address = conn._socket.server._connectionKey?
+  wrapper.address = req.socket.remoteAddress
   wrapper
 
 exports.attach = (server, createAgent, options) ->

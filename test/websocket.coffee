@@ -369,8 +369,7 @@ module.exports = testCase
     'Cannot connect if auth rejects you': (test) ->
       @auth = (agent, action) ->
         test.strictEqual action.type, 'connect'
-        # TODO - find the right way to access and populate remoteAddress
-        # test.ok agent.remoteAddress in ['localhost', '127.0.0.1'] # Is there a nicer way to do this?
+        test.ok agent.remoteAddress in ['127.0.0.1', '::ffff:127.0.0.1', '::1']
         test.strictEqual typeof agent.sessionId, 'string'
         test.ok agent.sessionId.length > 5
         test.ok agent.connectTime
@@ -386,7 +385,7 @@ module.exports = testCase
         socket.send({auth:null});
         expectData socket, {auth:null, error:'forbidden'}, ->
           socket.onclose = ->
-            test.expect 5
+            test.expect 6
             test.done()
 
     'Cannot open a document if auth rejects you': (test) ->
