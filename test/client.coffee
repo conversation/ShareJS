@@ -531,5 +531,23 @@ genTests = (client) -> testCase
 #      test.done()
 
 exports.native = genTests nativeclient
+
+exports['open uses the WebSocket endpoint when the page loads SockJS'] = (test) ->
+  window =
+    location: {protocol: 'http:', host: 'nerv.test'}
+    SockJS: ->
+    WebSocket: (url) ->
+      window.url = url
+      {addEventListener: ->}
+    setInterval: ->
+  window.window = window
+  bundle = require('fs').readFileSync "#{__dirname}/../webclient/share.js", 'utf8'
+  require('vm').runInNewContext bundle, window
+
+  window.sharejs.open 'rei', 'text', ->
+
+  test.strictEqual window.url, 'ws://nerv.test/websocket'
+  test.done()
+
 # This is hopefully only temporarily disabled until we backport some changes from TC back into this repo
 # exports.webclient = genTests webclient
